@@ -1,4 +1,3 @@
-
 import sys
 import time
 import cv2
@@ -14,10 +13,10 @@ from PySide6.QtWidgets import (
     QFrame
 )
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage, QPixmap
 
-from app.camera.camera_manager import CameraManager
+from app.camera.camera_worker import CameraWorker
 
 
 class MainWindow(QMainWindow):
@@ -28,16 +27,12 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("AI Face Camera")
         self.setMinimumSize(1100, 700)
 
-        # Camera manager
-        self.camera_manager = CameraManager()
+        # Background camera worker
+        self.camera_worker = None
 
-        # FPS calculation variable
+        # FPS calculation variables
         self.frame_count = 0
         self.fps_start_time = time.time()
-
-        # Timer for retrieving camera frames
-        self.timer = QTimer()
-        self.timer.timeout.connect(self.update_camera_frame)
 
         # Main application container
         central_widget = QWidget()
@@ -70,6 +65,7 @@ class MainWindow(QMainWindow):
         ]
 
         for item in navigation_items:
+
             button = QPushButton(item)
 
             button.setStyleSheet("""
@@ -117,6 +113,7 @@ class MainWindow(QMainWindow):
         # Camera preview panels
         preview_layout = QHBoxLayout()
 
+        # Original camera panel
         original_panel = QFrame()
         original_panel.setStyleSheet(
             "background-color: #252525; border-radius: 10px;"
@@ -131,7 +128,6 @@ class MainWindow(QMainWindow):
 
         original_layout.addWidget(original_title)
 
-        # FPS Counter
         self.fps_label = QLabel("FPS: 0")
         self.fps_label.setStyleSheet(
             "color: #00ff88; font-size: 14px; font-weight: bold;"
@@ -139,12 +135,19 @@ class MainWindow(QMainWindow):
 
         original_layout.addWidget(self.fps_label)
 
-        self.camera_preview = QLabel("Webcam preview will appear here")
-        self.camera_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.camera_preview = QLabel(
+            "Webcam preview will appear here"
+        )
+
+        self.camera_preview.setAlignment(
+            Qt.AlignmentFlag.AlignCenter
+        )
+
         self.camera_preview.setStyleSheet("color: #aaaaaa;")
 
         original_layout.addWidget(self.camera_preview)
 
+        # AI transformation panel
         transformed_panel = QFrame()
         transformed_panel.setStyleSheet(
             "background-color: #252525; border-radius: 10px;"
@@ -197,27 +200,41 @@ class MainWindow(QMainWindow):
 
     def start_camera(self):
 
-        if self.camera_manager.start():
-            self.camera_preview.setText("Starting camera...")
-            self.timer.start(30)
+        if self.camera_worker is not None:
+            if self.camera_worker.isRunning():
+                return
 
-        else:
-            self.camera_preview.setText(
-                "Unable to access webcam. Check your camera connection."
-            )
+        # Reset FPS calculation
+        self.frame_count = 0
+        self.fps_start_time = time.time()
+        self.fps_label.setText("FPS: 0")
 
-    def update_camera_frame(self):
+        self.camera_preview.setText("Starting camera...")
 
-        frame = self.camera_manager.read_frame()
+        # Create background camera worker
+        self.camera_worker = CameraWorker()
 
-        if frame is None:
-            return
+        # Connect worker signals
+        self.camera_worker.frame_ready.connect(
+            self.update_camera_frame
+        )
 
-        # calculate FPS
+        self.camera_worker.camera_error.connect(
+            self.handle_camera_error
+        )
+
+        # Start background thread
+        self.camera_worker.start()
+
+    def update_camera_frame(self, frame):
+
+        # Calculate FPS
         self.frame_count += 1
+
         elapsed_time = time.time() - self.fps_start_time
 
         if elapsed_time >= 1.0:
+
             fps = self.frame_count / elapsed_time
 
             self.fps_label.setText(f"FPS: {fps:.1f}")
@@ -225,7 +242,7 @@ class MainWindow(QMainWindow):
             self.frame_count = 0
             self.fps_start_time = time.time()
 
-        # OpenCV uses BGR; Qt expects RGB.
+        # Convert OpenCV BGR to Qt RGB
         frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
 
         height, width, channels = frame.shape
@@ -237,7 +254,7 @@ class MainWindow(QMainWindow):
             height,
             bytes_per_line,
             QImage.Format.Format_RGB888
-        )
+        ).copy()
 
         pixmap = QPixmap.fromImage(image)
 
@@ -249,13 +266,29 @@ class MainWindow(QMainWindow):
             )
         )
 
+    def handle_camera_error(self, message):
+
+        self.camera_preview.setText(message)
+
+        self.stop_camera()
+
     def stop_camera(self):
 
-        self.timer.stop()
-        self.camera_manager.stop()
+        if self.camera_worker is not None:
+
+            if self.camera_worker.isRunning():
+
+                self.camera_worker.stop()
+                self.camera_worker.wait()
+
+            self.camera_worker = None
 
         self.camera_preview.clear()
-        self.camera_preview.setText("Webcam preview will appear here")
+        self.camera_preview.setText(
+            "Webcam preview will appear here"
+        )
+
+        self.fps_label.setText("FPS: 0")
 
     def closeEvent(self, event):
 
