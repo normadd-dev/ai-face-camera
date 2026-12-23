@@ -22,3 +22,7 @@ Thumbs.db
 
 .venv-ai/
 test_face.jpg
+
+# AI face transformation model weights
+models/face_recognition/
+models/face_swapper/
